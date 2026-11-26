@@ -1,0 +1,71 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: localhost/seismic-observatory:latest
+    container_name: seismic_web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:80"
+
+  tunnel:
+    image: docker.io/cloudflare/cloudflared:latest
+    container_name: seismic_tunnel
+    command: tunnel --no-autoupdate --url http://web:80
+    depends_on:
+      - web
+    restart: "no"
+
+  db:
+    image: docker.io/library/postgres:16-alpine
+    container_name: seismic_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: seismic
+      POSTGRES_PASSWORD: seismic
+      POSTGRES_DB: seismic
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U seismic -d seismic"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  loader:
+    image: docker.io/library/python:3.12-slim
+    container_name: seismic_loader
+    depends_on:
+      - db
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://seismic:seismic@db:5432/seismic
+      DATA_DIR: /data
+    volumes:
+      - ./system/dist/data:/data:ro,Z
+      - ./db/load_data.py:/app/load_data.py:ro,Z
+    command: sh -c "pip install -q --no-cache-dir 'psycopg[binary]' && python /app/load_data.py"
+
+  pgadmin:
+    image: docker.io/dpage/pgadmin4:latest
+    container_name: seismic_pgadmin
+    restart: unless-stopped
+    depends_on:
+      - db
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+    ports:
+      - "127.0.0.1:5050:80"
+    volumes:
+      - ./db/servers.json:/pgadmin4/servers.json:ro,Z
+      - pgadmin_data:/var/lib/pgadmin
+
+volumes:
+  pgdata:
+  pgadmin_data:
